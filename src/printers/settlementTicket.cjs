@@ -1,9 +1,10 @@
 /*
   Tickets de corte X y Z. Recibe el resultado de shiftcutXSettlementData / shiftcutZSettlementData del API:
     [0] encabezado, [1] tickets, [2] facturas, [3] créditos fiscales
-    X: [4] contado por método, [5] gastos, [6] abonos de CxC, [7] exportación, [8] documentos informativos
-    Z: [4] abonos de CxC, [5] exportación, [6] documentos informativos
-  Con una BD sin la fase 5, en esas posiciones llega un objeto (no un arreglo) o nada: la sección no se imprime.
+    X: [4] contado por método, [5] gastos, [6] abonos de CxC, [7] exportación, [8] documentos informativos,
+       [9] devoluciones por notas de crédito
+    Z: [4] abonos de CxC, [5] exportación, [6] documentos informativos, [7] devoluciones por notas de crédito
+  Con una BD sin las fases 5 u 8, en esas posiciones llega un objeto (no un arreglo) o nada: la sección no se imprime.
 */
 const SEPARATOR = '-----------------------------------------';
 const OPEN_TIMEOUT_MS = 15000;
@@ -18,7 +19,10 @@ function settlementLines(settlementData, { type, isPreliminar }) {
   const extra = (offset) => settlementData[(type === 'X' ? 6 : 4) + offset];
   const payments = extra(0);
   const exports = Array.isArray(extra(1)) ? extra(1).filter((doc) => toNumber(doc.numberOfTransactions) > 0) : [];
-  const informative = Array.isArray(extra(2)) ? extra(2) : [];
+  const otherDocuments = Array.isArray(extra(2)) ? extra(2) : [];
+  const creditNotes = otherDocuments.filter((doc) => Number(doc.documentTypeId) === 4);
+  const informative = otherDocuments.filter((doc) => Number(doc.documentTypeId) !== 4);
+  const refunds = Array.isArray(extra(3)) ? extra(3) : [];
   const sales = [...documents, ...exports];
   const preliminar = Number(isPreliminar) === 1 ? '*** === > PRELIMINAR AL CORTE <=== ***' : '';
 
@@ -68,6 +72,10 @@ function settlementLines(settlementData, { type, isPreliminar }) {
 
   text(SEPARATOR);
   row('TOTAL VENTAS', money(sum(sales, 'total')));
+  if (creditNotes.length > 0) {
+    row(`(-) Notas de credito (${integer(sum(creditNotes, 'numberOfTransactions'))})`, money(sum(creditNotes, 'total')), 0.70);
+    row('VENTA NETA', money(sum(sales, 'total') - sum(creditNotes, 'total')));
+  }
   text(SEPARATOR);
   row('TRANSACCIONES', integer(sum(sales, 'numberOfTransactions')));
 
@@ -86,6 +94,15 @@ function settlementLines(settlementData, { type, isPreliminar }) {
     }
     row('TOTAL ABONOS', money(sum(payments, 'total')));
     row('Abonos en efectivo', money(sum(payments.filter(({ isCash }) => Number(isCash) === 1), 'total')));
+  }
+
+  if (refunds.length > 0) {
+    text(SEPARATOR);
+    text('DEVOLUCIONES POR NOTAS DE CREDITO');
+    for (const refund of refunds) {
+      row(Number(refund.isCash) === 1 ? refund.label : `${refund.label} (info.)`, money(refund.total));
+    }
+    row('TOTAL DEVOLUCIONES', money(sum(refunds, 'total')));
   }
 
   if (informative.length > 0) {
